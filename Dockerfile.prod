@@ -1,0 +1,37 @@
+# ─────────────────────────────────────────────────────────────
+# Imagen de PRODUCCIÓN del frontend.
+#
+# El Dockerfile normal levanta el servidor de desarrollo de Vite; este compila
+# la PWA y deja los archivos estáticos dentro de una imagen de Caddy, que es
+# el servidor web (y el proxy HTTPS) del despliegue en la VM.
+#
+# La usa inventory_system/deploy/docker-compose.prod.yml. Para construirla a
+# mano:
+#   docker build -f Dockerfile.prod \
+#     --build-arg VITE_API_URL=https://api.<IP>.sslip.io -t inv-web .
+# ─────────────────────────────────────────────────────────────
+
+FROM node:20-alpine AS build
+
+WORKDIR /app
+RUN npm install -g pnpm@9.15.0
+
+COPY package.json pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile
+
+COPY . .
+
+# Vite incrusta la URL del backend AL COMPILAR, así que tiene que llegar como
+# argumento de construcción y no como variable de entorno del contenedor.
+ARG VITE_API_URL
+RUN test -n "$VITE_API_URL" || (echo "Falta --build-arg VITE_API_URL" && exit 1)
+ENV VITE_API_URL=$VITE_API_URL
+
+RUN pnpm build
+
+
+FROM caddy:2.8-alpine
+
+# Solo el resultado de la compilación. El Caddyfile lo monta el compose, porque
+# también define el dominio de la API.
+COPY --from=build /app/dist /srv

@@ -1,0 +1,16 @@
+# Entorno de DESARROLLO local: servidor de Vite en http://localhost:5173.
+# La imagen de producción es Dockerfile.prod (la usa
+# inventory_system/deploy/docker-compose.prod.yml).
+services:
+  frontend:
+    build: .
+    container_name: inv_frontend
+    restart: unless-stopped
+    ports:
+      - "5173:5173"
+    env_file:
+      - .env
+    volumes:
+      - .:/app
+      - /app/node_modules
+    command: pnpm dev --host

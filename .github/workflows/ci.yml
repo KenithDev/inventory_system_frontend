@@ -1,0 +1,147 @@
+name: CI Pipeline
+
+# Solo integración continua: lint, tipos, compilación y que la imagen de
+# producción compile. El despliegue (VM de Google Cloud) se hace a mano con
+# inventory_system/deploy/actualizar.sh; este pipeline no publica imágenes ni
+# entra a ningún servidor.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Cancela ejecuciones en cola si se hace un nuevo push a la misma rama o PR
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# URL de la API solo para compilar en CI: el build real de producción la
+# recibe como argumento en deploy/docker-compose.prod.yml.
+env:
+  VITE_API_URL_CI: http://localhost:8000
+
+jobs:
+  # ============================================================================
+  # STAGE 1: Calidad de Código y Análisis Estático (Fast Fail en segundos)
+  # ============================================================================
+  lint:
+    name: "Stage 1: Lint & Code Quality"
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout del repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.0
+
+      - name: Configurar Node.js 20 con caché de pnpm
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Instalar dependencias
+        run: pnpm install --frozen-lockfile
+
+      - name: Ejecutar ESLint
+        run: pnpm lint
+
+  # ============================================================================
+  # STAGE 2: Verificación de Tipos, Service Worker y Compilación (Build)
+  # ============================================================================
+  build:
+    name: "Stage 2: Typecheck & Build de Producción"
+    needs: [lint]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout del repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.0
+
+      - name: Configurar Node.js 20 con caché de pnpm
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Instalar dependencias
+        run: pnpm install --frozen-lockfile
+
+      - name: Generar .env para build en CI
+        run: echo "VITE_API_URL=$VITE_API_URL_CI" > .env
+
+      - name: Verificar tipos del Service Worker (PWA)
+        run: pnpm typecheck:sw
+
+      - name: Compilar aplicación (TypeScript + Vite)
+        run: pnpm build
+
+  # ============================================================================
+  # STAGE 3: Verificar que la imagen de producción compila (no se publica)
+  # ============================================================================
+  docker:
+    name: "Stage 3: Build Imagen Docker"
+    needs: [build]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout del repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Construir imagen
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./Dockerfile.prod
+          build-args: VITE_API_URL=${{ env.VITE_API_URL_CI }}
+          push: false
+          tags: inventory-frontend:verify
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # ============================================================================
+  # STAGE 4: Resumen y Estado Global del Pipeline
+  # ============================================================================
+  ci-status:
+    name: "Stage 4: CI Pipeline Status"
+    needs: [lint, build, docker]
+    if: always()
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Evaluar resultado de todos los stages
+        run: |
+          LINT_STATUS="${{ needs.lint.result }}"
+          BUILD_STATUS="${{ needs.build.result }}"
+          DOCKER_STATUS="${{ needs.docker.result }}"
+
+          echo "=== RESUMEN DE ESTADOS DE CI ==="
+          echo "1. Lint & Code Quality:  $LINT_STATUS"
+          echo "2. Typecheck & Build:    $BUILD_STATUS"
+          echo "3. Docker Build:         $DOCKER_STATUS"
+
+          if [ "$LINT_STATUS" != "success" ] || \
+             [ "$BUILD_STATUS" != "success" ] || \
+             [ "$DOCKER_STATUS" != "success" ]; then
+            echo "::error::Uno o más stages del pipeline fallaron."
+            exit 1
+          fi
+          echo "::notice::CI completado con éxito."

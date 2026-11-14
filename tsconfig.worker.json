@@ -1,0 +1,21 @@
+{
+  // El service worker no corre en una ventana: no tiene `document` ni `window`,
+  // y su `self` es ServiceWorkerGlobalScope, no Window. Con la librería DOM del
+  // tsconfig principal, TypeScript daría errores falsos sobre `self`.
+  // Por eso se comprueba aparte, con la librería WebWorker.
+  //
+  // Se verifica con:  pnpm typecheck:sw
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022", "WebWorker"],
+    "types": ["vite/client", "vite-plugin-pwa/info"],
+    "skipLibCheck": true,
+    "strict": true,
+    "noEmit": true,
+    "isolatedModules": true,
+    "moduleDetection": "force"
+  },
+  "include": ["src/sw.ts"]
+}
